@@ -1,0 +1,1004 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CS 2D — Арсенал и боты</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #111418;
+      color: #e8edf2;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      gap: 10px;
+      user-select: none;
+    }
+    .hud-top {
+      width: 960px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: #1a2027;
+      border: 1px solid #2b3440;
+      border-radius: 8px;
+      padding: 8px 14px;
+      font-size: 14px;
+    }
+    .score { font-weight: 700; letter-spacing: 0.5px; }
+    .ct { color: #5aa9ff; }
+    .t { color: #ff7b54; }
+    .muted { color: #9aa7b6; font-size: 12px; }
+    canvas {
+      background: #23282e;
+      border: 2px solid #323c48;
+      border-radius: 8px;
+      cursor: crosshair;
+      display: block;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+    }
+    .hud-bottom {
+      width: 960px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      background: #1a2027;
+      border: 1px solid #2b3440;
+      border-radius: 8px;
+      padding: 10px 16px;
+      font-size: 15px;
+    }
+    .hp-bar-wrap {
+      width: 160px;
+      height: 14px;
+      background: #2c3540;
+      border-radius: 999px;
+      overflow: hidden;
+      display: inline-block;
+      vertical-align: middle;
+      margin-left: 8px;
+    }
+    .hp-bar {
+      height: 100%;
+      width: 100%;
+      background: #38c172;
+      transition: width 0.12s linear, background-color 0.2s;
+    }
+    .slots {
+      display: flex;
+      gap: 6px;
+    }
+    .slot {
+      padding: 4px 9px;
+      border-radius: 6px;
+      background: #242c36;
+      border: 1px solid #34404e;
+      font-size: 12px;
+      color: #b8c4d0;
+    }
+    .slot.active {
+      background: #2b4c7e;
+      border-color: #63b3ed;
+      color: #ffffff;
+      font-weight: 600;
+    }
+  </style>
+</head>
+<body>
+  <div class="hud-top">
+    <div class="score">
+      РАУНД <span id="roundNum">1</span> &nbsp;|&nbsp;
+      <span class="ct">CT: <span id="ctScore">0</span></span>
+      &nbsp;:&nbsp;
+      <span class="t">T: <span id="tScore">0</span></span>
+    </div>
+    <div id="statusText" class="muted">Устраните всех террористов</div>
+    <div class="muted">1-4 / Колесо — оружие &nbsp;|&nbsp; R — перезарядка</div>
+  </div>
+
+  <canvas id="game" width="960" height="600"></canvas>
+
+  <div class="hud-bottom">
+    <div>
+      HP: <strong id="hpText">100</strong>
+      <span class="hp-bar-wrap"><span id="hpBar" class="hp-bar"></span></span>
+    </div>
+
+    <div class="slots" id="weaponSlots"></div>
+
+    <div>
+      <span id="weaponName">M4A1-S</span>: <strong id="ammoText">30 / 90</strong>
+      <span id="reloadHint" class="muted" style="margin-left: 8px;"></span>
+    </div>
+
+    <div>
+      Убийств: <strong id="killsText">0</strong>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+
+    const ui = {
+      roundNum: document.getElementById('roundNum'),
+      ctScore: document.getElementById('ctScore'),
+      tScore: document.getElementById('tScore'),
+      statusText: document.getElementById('statusText'),
+      hpText: document.getElementById('hpText'),
+      hpBar: document.getElementById('hpBar'),
+      weaponSlots: document.getElementById('weaponSlots'),
+      weaponName: document.getElementById('weaponName'),
+      ammoText: document.getElementById('ammoText'),
+      reloadHint: document.getElementById('reloadHint'),
+      killsText: document.getElementById('killsText'),
+    };
+
+    const MAP_W = canvas.width;
+    const MAP_H = canvas.height;
+
+    const WEAPONS = {
+      m4a1: {
+        id: 'm4a1',
+        keyLabel: '1',
+        name: 'M4A1-S',
+        damage: 34,
+        pellets: 1,
+        spread: 0.02,
+        recoilStep: 0.022,
+        maxRecoil: 0.15,
+        fireInterval: 0.11,
+        bulletSpeed: 940,
+        magSize: 30,
+        reserveMax: 90,
+        reloadDuration: 1.35,
+        barrelLen: 20,
+        tracerColor: '#ffe066',
+        auto: true,
+      },
+      usp: {
+        id: 'usp',
+        keyLabel: '2',
+        name: 'USP-S',
+        damage: 36,
+        pellets: 1,
+        spread: 0.012,
+        recoilStep: 0.018,
+        maxRecoil: 0.09,
+        fireInterval: 0.19,
+        bulletSpeed: 980,
+        magSize: 12,
+        reserveMax: Infinity,
+        reloadDuration: 0.95,
+        barrelLen: 16,
+        tracerColor: '#a5d8ff',
+        auto: false,
+      },
+      nova: {
+        id: 'nova',
+        keyLabel: '3',
+        name: 'Nova',
+        damage: 24,
+        pellets: 7,
+        spread: 0.24,
+        recoilStep: 0.08,
+        maxRecoil: 0.2,
+        fireInterval: 0.72,
+        bulletSpeed: 780,
+        magSize: 8,
+        reserveMax: 32,
+        reloadDuration: 1.65,
+        barrelLen: 21,
+        tracerColor: '#ffaa5e',
+        auto: false,
+      },
+      ak47: {
+        id: 'ak47',
+        keyLabel: '4',
+        name: 'AK-47',
+        damage: 44,
+        pellets: 1,
+        spread: 0.035,
+        recoilStep: 0.036,
+        maxRecoil: 0.22,
+        fireInterval: 0.13,
+        bulletSpeed: 960,
+        magSize: 30,
+        reserveMax: 90,
+        reloadDuration: 1.5,
+        barrelLen: 21,
+        tracerColor: '#ffd43b',
+        auto: true,
+      },
+    };
+
+    const LOADOUT_ORDER = ['m4a1', 'usp', 'nova', 'ak47'];
+    const BOT_WEAPONS = ['ak47', 'm4a1', 'nova', 'usp'];
+
+    const WALLS = [
+      { x: 0, y: 0, w: MAP_W, h: 20 },
+      { x: 0, y: MAP_H - 20, w: MAP_W, h: 20 },
+      { x: 0, y: 0, w: 20, h: MAP_H },
+      { x: MAP_W - 20, y: 0, w: 20, h: MAP_H },
+
+      { x: 220, y: 150, w: 80, h: 50 },
+      { x: 220, y: 400, w: 80, h: 50 },
+      { x: 440, y: 260, w: 80, h: 80 },
+      { x: 660, y: 150, w: 80, h: 50 },
+      { x: 660, y: 400, w: 80, h: 50 },
+
+      { x: 360, y: 90, w: 36, h: 90 },
+      { x: 564, y: 420, w: 36, h: 90 },
+    ];
+
+    const BOT_SPAWNS = [
+      { x: 820, y: 110 },
+      { x: 850, y: 300 },
+      { x: 820, y: 490 },
+      { x: 610, y: 290 },
+    ];
+
+    const PLAYER_SPAWN = { x: 110, y: 300 };
+
+    let round = 1;
+    let ctScore = 0;
+    let tScore = 0;
+    let roundKills = 0;
+    let roundOver = false;
+    let roundWinner = '';
+
+    const keys = {};
+    const mouse = { x: MAP_W / 2, y: MAP_H / 2, down: false, justPressed: false };
+
+    let player;
+    let bots = [];
+    let bullets = [];
+    let casings = [];
+    let particles = [];
+
+    function createInventory() {
+      const inv = {};
+      for (const id of LOADOUT_ORDER) {
+        const w = WEAPONS[id];
+        inv[id] = {
+          mag: w.magSize,
+          reserve: w.reserveMax,
+        };
+      }
+      return inv;
+    }
+
+    function createPlayer() {
+      return {
+        x: PLAYER_SPAWN.x,
+        y: PLAYER_SPAWN.y,
+        r: 16,
+        speed: 215,
+        angle: 0,
+        hp: 100,
+        maxHp: 100,
+        weaponId: 'm4a1',
+        inventory: createInventory(),
+        fireCooldown: 0,
+        reloading: false,
+        reloadTimer: 0,
+        recoil: 0,
+        alive: true,
+      };
+    }
+
+    function createBot(spawn, idx) {
+      const patrolPoints = [
+        { x: 520 + (idx % 2) * 140, y: 120 },
+        { x: 760, y: 300 },
+        { x: 520 + ((idx + 1) % 2) * 140, y: 480 },
+        { x: spawn.x, y: spawn.y },
+      ];
+      const wId = BOT_WEAPONS[idx % BOT_WEAPONS.length];
+      return {
+        id: idx,
+        x: spawn.x,
+        y: spawn.y,
+        r: 16,
+        speed: 145,
+        angle: Math.PI,
+        hp: 100,
+        maxHp: 100,
+        weaponId: wId,
+        fireCooldown: 0.4 + Math.random() * 0.5,
+        recoil: 0,
+        alive: true,
+        state: 'patrol',
+        patrolPoints,
+        patrolIndex: idx % patrolPoints.length,
+        lastKnownPlayer: null,
+        strafeDir: Math.random() < 0.5 ? -1 : 1,
+        strafeTimer: 0.6 + Math.random() * 0.8,
+        hitFlash: 0,
+      };
+    }
+
+    function startRound(nextRoundNum = 1) {
+      round = nextRoundNum;
+      roundKills = 0;
+      roundOver = false;
+      roundWinner = '';
+      bullets = [];
+      casings = [];
+      particles = [];
+      player = createPlayer();
+      bots = BOT_SPAWNS.map((sp, i) => createBot(sp, i));
+      ui.roundNum.textContent = round;
+      ui.statusText.textContent = 'Устраните всех террористов';
+      ui.statusText.style.color = '#9aa7b6';
+      syncHud();
+    }
+
+    function switchWeapon(newId) {
+      if (!player.alive || roundOver) return;
+      if (!WEAPONS[newId] || player.weaponId === newId) return;
+      player.weaponId = newId;
+      player.reloading = false;
+      player.reloadTimer = 0;
+      player.fireCooldown = 0.08;
+      player.recoil = Math.min(player.recoil, 0.08);
+      syncHud();
+    }
+
+    function circleRectCollide(cx, cy, cr, rect) {
+      const closestX = Math.max(rect.x, Math.min(cx, rect.x + rect.w));
+      const closestY = Math.max(rect.y, Math.min(cy, rect.y + rect.h));
+      const dx = cx - closestX;
+      const dy = cy - closestY;
+      return dx * dx + dy * dy < cr * cr;
+    }
+
+    function segmentRectIntersect(x1, y1, x2, y2, rx, ry, rw, rh) {
+      let t0 = 0;
+      let t1 = 1;
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+
+      const checks = [
+        [-dx, x1 - rx],
+        [dx, rx + rw - x1],
+        [-dy, y1 - ry],
+        [dy, ry + rh - y1],
+      ];
+
+      for (const [p, q] of checks) {
+        if (Math.abs(p) < 1e-8) {
+          if (q < 0) return false;
+        } else {
+          const t = q / p;
+          if (p < 0) {
+            if (t > t1) return false;
+            if (t > t0) t0 = t;
+          } else {
+            if (t < t0) return false;
+            if (t < t1) t1 = t;
+          }
+        }
+      }
+      return t0 <= t1;
+    }
+
+    function hasLineOfSight(x1, y1, x2, y2) {
+      for (const w of WALLS) {
+        if (segmentRectIntersect(x1, y1, x2, y2, w.x, w.y, w.w, w.h)) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    function moveEntity(ent, vx, vy, dt) {
+      const nextX = ent.x + vx * dt;
+      let blockedX = false;
+      for (const w of WALLS) {
+        if (circleRectCollide(nextX, ent.y, ent.r, w)) {
+          blockedX = true;
+          break;
+        }
+      }
+      if (!blockedX) ent.x = nextX;
+
+      const nextY = ent.y + vy * dt;
+      let blockedY = false;
+      for (const w of WALLS) {
+        if (circleRectCollide(ent.x, nextY, ent.r, w)) {
+          blockedY = true;
+          break;
+        }
+      }
+      if (!blockedY) ent.y = nextY;
+    }
+
+    function startReload() {
+      if (!player.alive || player.reloading) return;
+      const w = WEAPONS[player.weaponId];
+      const slot = player.inventory[player.weaponId];
+      if (slot.mag >= w.magSize || slot.reserve <= 0) return;
+      player.reloading = true;
+      player.reloadTimer = w.reloadDuration;
+    }
+
+    function fireWeapon(ownerType, shooter, weapon, baseAngle, spreadExtra, damageScale) {
+      for (let p = 0; p < weapon.pellets; p++) {
+        const finalAngle = baseAngle + (Math.random() - 0.5) * (weapon.spread + spreadExtra);
+        const muzzleX = shooter.x + Math.cos(finalAngle) * (weapon.barrelLen + 2);
+        const muzzleY = shooter.y + Math.sin(finalAngle) * (weapon.barrelLen + 2);
+
+        bullets.push({
+          owner: ownerType,
+          x: muzzleX,
+          y: muzzleY,
+          vx: Math.cos(finalAngle) * weapon.bulletSpeed,
+          vy: Math.sin(finalAngle) * weapon.bulletSpeed,
+          damage: weapon.damage * damageScale,
+          color: weapon.tracerColor,
+          life: 1.15,
+        });
+      }
+
+      const ejectAngle = baseAngle + Math.PI / 2 + (Math.random() - 0.5) * 0.4;
+      const ejectSpeed = 45 + Math.random() * 35;
+      casings.push({
+        x: shooter.x + Math.cos(baseAngle) * 8,
+        y: shooter.y + Math.sin(baseAngle) * 8,
+        vx: Math.cos(ejectAngle) * ejectSpeed,
+        vy: Math.sin(ejectAngle) * ejectSpeed,
+        angle: Math.random() * Math.PI * 2,
+        vAngle: (Math.random() - 0.5) * 14,
+        life: 3.5,
+      });
+
+      const muzzleX = shooter.x + Math.cos(baseAngle) * (weapon.barrelLen + 2);
+      const muzzleY = shooter.y + Math.sin(baseAngle) * (weapon.barrelLen + 2);
+      for (let i = 0; i < 4; i++) {
+        const pa = baseAngle + (Math.random() - 0.5) * 0.7;
+        const ps = 60 + Math.random() * 110;
+        particles.push({
+          x: muzzleX,
+          y: muzzleY,
+          vx: Math.cos(pa) * ps,
+          vy: Math.sin(pa) * ps,
+          radius: 2 + Math.random() * 2,
+          color: '#ffd166',
+          life: 0.08 + Math.random() * 0.06,
+        });
+      }
+    }
+
+    function spawnBlood(x, y, count = 8) {
+      for (let i = 0; i < count; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const s = 30 + Math.random() * 95;
+        particles.push({
+          x,
+          y,
+          vx: Math.cos(a) * s,
+          vy: Math.sin(a) * s,
+          radius: 2.5 + Math.random() * 3,
+          color: '#c92a2a',
+          life: 0.25 + Math.random() * 0.25,
+        });
+      }
+    }
+
+    function updatePlayer(dt) {
+      if (!player.alive) return;
+
+      const w = WEAPONS[player.weaponId];
+      const slot = player.inventory[player.weaponId];
+
+      player.angle = Math.atan2(mouse.y - player.y, mouse.x - player.x);
+      player.recoil = Math.max(0, player.recoil - dt * 0.45);
+      if (player.fireCooldown > 0) player.fireCooldown -= dt;
+
+      let mx = 0;
+      let my = 0;
+      if (keys['KeyW'] || keys['ArrowUp']) my -= 1;
+      if (keys['KeyS'] || keys['ArrowDown']) my += 1;
+      if (keys['KeyA'] || keys['ArrowLeft']) mx -= 1;
+      if (keys['KeyD'] || keys['ArrowRight']) mx += 1;
+
+      if (mx !== 0 || my !== 0) {
+        const len = Math.hypot(mx, my);
+        mx = (mx / len) * player.speed;
+        my = (my / len) * player.speed;
+        moveEntity(player, mx, my, dt);
+      }
+
+      if (player.reloading) {
+        player.reloadTimer -= dt;
+        if (player.reloadTimer <= 0) {
+          const needed = w.magSize - slot.mag;
+          const load = w.reserveMax === Infinity ? needed : Math.min(needed, slot.reserve);
+          slot.mag += load;
+          if (w.reserveMax !== Infinity) slot.reserve -= load;
+          player.reloading = false;
+        }
+      }
+
+      const wantsToShoot = w.auto ? mouse.down : mouse.justPressed;
+      if (wantsToShoot && !player.reloading && player.fireCooldown <= 0 && !roundOver) {
+        if (slot.mag > 0) {
+          slot.mag--;
+          player.fireCooldown = w.fireInterval;
+          fireWeapon('player', player, w, player.angle, player.recoil, 1);
+          player.recoil = Math.min(w.maxRecoil, player.recoil + w.recoilStep);
+          if (slot.mag === 0 && (w.reserveMax === Infinity || slot.reserve > 0)) {
+            startReload();
+          }
+        } else {
+          startReload();
+        }
+      }
+
+      mouse.justPressed = false;
+    }
+
+    function updateBots(dt) {
+      for (const bot of bots) {
+        if (!bot.alive) continue;
+
+        const w = WEAPONS[bot.weaponId];
+        bot.recoil = Math.max(0, bot.recoil - dt * 0.35);
+        if (bot.fireCooldown > 0) bot.fireCooldown -= dt;
+        if (bot.hitFlash > 0) bot.hitFlash -= dt;
+
+        const canSeePlayer =
+          player.alive &&
+          Math.hypot(player.x - bot.x, player.y - bot.y) < 520 &&
+          hasLineOfSight(bot.x, bot.y, player.x, player.y);
+
+        if (canSeePlayer) {
+          bot.lastKnownPlayer = { x: player.x, y: player.y };
+          const dist = Math.hypot(player.x - bot.x, player.y - bot.y);
+          const attackRange = bot.weaponId === 'nova' ? 240 : 400;
+          bot.state = dist < attackRange ? 'attack' : 'chase';
+        } else if (bot.lastKnownPlayer) {
+          bot.state = 'chase';
+        } else {
+          bot.state = 'patrol';
+        }
+
+        if (bot.state === 'attack' && player.alive) {
+          const aimAngle = Math.atan2(player.y - bot.y, player.x - bot.x);
+          bot.angle = aimAngle;
+
+          bot.strafeTimer -= dt;
+          if (bot.strafeTimer <= 0) {
+            bot.strafeDir *= -1;
+            bot.strafeTimer = 0.55 + Math.random() * 0.9;
+          }
+          const perpAngle = aimAngle + (Math.PI / 2) * bot.strafeDir;
+          moveEntity(bot, Math.cos(perpAngle) * bot.speed * 0.65, Math.sin(perpAngle) * bot.speed * 0.65, dt);
+
+          if (bot.fireCooldown <= 0 && !roundOver) {
+            bot.fireCooldown = Math.max(w.fireInterval * 2.1, 0.24) + Math.random() * 0.14;
+            const botDmgScale = bot.weaponId === 'nova' ? 0.45 : 0.42;
+            fireWeapon('bot', bot, w, aimAngle, 0.06 + bot.recoil, botDmgScale);
+            bot.recoil = Math.min(w.maxRecoil, bot.recoil + w.recoilStep * 0.7);
+          }
+        } else if (bot.state === 'chase') {
+          const goal = canSeePlayer ? { x: player.x, y: player.y } : bot.lastKnownPlayer;
+          const dx = goal.x - bot.x;
+          const dy = goal.y - bot.y;
+          const dist = Math.hypot(dx, dy);
+
+          if (dist > 24) {
+            bot.angle = Math.atan2(dy, dx);
+            moveEntity(bot, (dx / dist) * bot.speed * 1.1, (dy / dist) * bot.speed * 1.1, dt);
+          } else if (!canSeePlayer) {
+            bot.lastKnownPlayer = null;
+            bot.state = 'patrol';
+          }
+        } else {
+          const pt = bot.patrolPoints[bot.patrolIndex];
+          const dx = pt.x - bot.x;
+          const dy = pt.y - bot.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist < 18) {
+            bot.patrolIndex = (bot.patrolIndex + 1) % bot.patrolPoints.length;
+          } else {
+            bot.angle = Math.atan2(dy, dx);
+            moveEntity(bot, (dx / dist) * bot.speed * 0.75, (dy / dist) * bot.speed * 0.75, dt);
+          }
+        }
+      }
+    }
+
+    function updateBullets(dt) {
+      for (let i = bullets.length - 1; i >= 0; i--) {
+        const b = bullets[i];
+        b.life -= dt;
+        if (b.life <= 0) {
+          bullets.splice(i, 1);
+          continue;
+        }
+
+        const nextX = b.x + b.vx * dt;
+        const nextY = b.y + b.vy * dt;
+
+        let hitWall = false;
+        for (const w of WALLS) {
+          if (segmentRectIntersect(b.x, b.y, nextX, nextY, w.x, w.y, w.w, w.h)) {
+            hitWall = true;
+            break;
+          }
+        }
+        if (hitWall) {
+          for (let k = 0; k < 3; k++) {
+            particles.push({
+              x: nextX,
+              y: nextY,
+              vx: (Math.random() - 0.5) * 120,
+              vy: (Math.random() - 0.5) * 120,
+              radius: 2,
+              color: '#ced4da',
+              life: 0.12,
+            });
+          }
+          bullets.splice(i, 1);
+          continue;
+        }
+
+        if (b.owner === 'player') {
+          let hitBot = false;
+          for (const bot of bots) {
+            if (!bot.alive) continue;
+            if (circleRectCollide(nextX, nextY, bot.r, { x: bot.x - bot.r, y: bot.y - bot.r, w: bot.r * 2, h: bot.r * 2 })) {
+              const distToCenter = Math.hypot(nextX - bot.x, nextY - bot.y);
+              if (distToCenter <= bot.r + 3) {
+                bot.hp -= b.damage;
+                bot.hitFlash = 0.08;
+                bot.lastKnownPlayer = { x: player.x, y: player.y };
+                spawnBlood(nextX, nextY, 6);
+                if (bot.hp <= 0) {
+                  bot.hp = 0;
+                  bot.alive = false;
+                  roundKills++;
+                  spawnBlood(bot.x, bot.y, 16);
+                }
+                hitBot = true;
+                break;
+              }
+            }
+          }
+          if (hitBot) {
+            bullets.splice(i, 1);
+            continue;
+          }
+        }
+
+        if (b.owner === 'bot' && player.alive) {
+          const distToPlayer = Math.hypot(nextX - player.x, nextY - player.y);
+          if (distToPlayer <= player.r + 2) {
+            player.hp -= b.damage;
+            spawnBlood(nextX, nextY, 7);
+            if (player.hp <= 0) {
+              player.hp = 0;
+              player.alive = false;
+              spawnBlood(player.x, player.y, 16);
+            }
+            bullets.splice(i, 1);
+            continue;
+          }
+        }
+
+        b.x = nextX;
+        b.y = nextY;
+      }
+    }
+
+    function updateEffects(dt) {
+      for (let i = casings.length - 1; i >= 0; i--) {
+        const c = casings[i];
+        c.life -= dt;
+        c.x += c.vx * dt;
+        c.y += c.vy * dt;
+        c.vx *= 0.9;
+        c.vy *= 0.9;
+        c.angle += c.vAngle * dt;
+        c.vAngle *= 0.9;
+        if (c.life <= 0) casings.splice(i, 1);
+      }
+
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.life -= dt;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.vx *= 0.86;
+        p.vy *= 0.86;
+        if (p.life <= 0) particles.splice(i, 1);
+      }
+    }
+
+    function checkRoundState() {
+      if (roundOver) return;
+      const aliveBots = bots.filter((b) => b.alive).length;
+      if (aliveBots === 0) {
+        roundOver = true;
+        roundWinner = 'CT';
+        ctScore++;
+        ui.statusText.textContent = 'Победа CT! Нажмите R или Enter для следующего раунда';
+        ui.statusText.style.color = '#5aa9ff';
+      } else if (!player.alive) {
+        roundOver = true;
+        roundWinner = 'T';
+        tScore++;
+        ui.statusText.textContent = 'Победа T! Нажмите R или Enter для рестарта раунда';
+        ui.statusText.style.color = '#ff7b54';
+      }
+    }
+
+    function syncHud() {
+      const w = WEAPONS[player.weaponId];
+      const slot = player.inventory[player.weaponId];
+
+      ui.ctScore.textContent = ctScore;
+      ui.tScore.textContent = tScore;
+      ui.hpText.textContent = Math.ceil(player.hp);
+      const pct = Math.max(0, (player.hp / player.maxHp) * 100);
+      ui.hpBar.style.width = pct + '%';
+      ui.hpBar.style.background = pct > 50 ? '#38c172' : pct > 25 ? '#f59f00' : '#e03131';
+
+      ui.weaponName.textContent = w.name;
+      const reserveLabel = slot.reserve === Infinity ? '∞' : slot.reserve;
+      ui.ammoText.textContent = `${slot.mag} / ${reserveLabel}`;
+      ui.reloadHint.textContent = player.reloading ? 'Перезарядка...' : '';
+      ui.killsText.textContent = roundKills;
+
+      ui.weaponSlots.innerHTML = LOADOUT_ORDER.map((id) => {
+        const item = WEAPONS[id];
+        const activeClass = player.weaponId === id ? 'slot active' : 'slot';
+        return `<div class="${activeClass}">[${item.keyLabel}] ${item.name}</div>`;
+      }).join('');
+    }
+
+    function drawFloorGrid() {
+      ctx.fillStyle = '#252b33';
+      ctx.fillRect(0, 0, MAP_W, MAP_H);
+
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.035)';
+      ctx.lineWidth = 1;
+      const step = 48;
+      for (let x = 0; x <= MAP_W; x += step) {
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, MAP_H);
+        ctx.stroke();
+      }
+      for (let y = 0; y <= MAP_H; y += step) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(MAP_W, y);
+        ctx.stroke();
+      }
+    }
+
+    function drawWalls() {
+      for (const w of WALLS) {
+        ctx.fillStyle = '#3b4552';
+        ctx.fillRect(w.x, w.y, w.w, w.h);
+        ctx.strokeStyle = '#526072';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(w.x + 1, w.y + 1, w.w - 2, w.h - 2);
+      }
+    }
+
+    function drawUnit(ent, bodyColor, trimColor, label) {
+      if (!ent.alive) {
+        ctx.save();
+        ctx.translate(ent.x, ent.y);
+        ctx.rotate(ent.angle);
+        ctx.fillStyle = 'rgba(120, 25, 25, 0.55)';
+        ctx.beginPath();
+        ctx.arc(0, 0, ent.r + 2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#495057';
+        ctx.beginPath();
+        ctx.arc(0, 0, ent.r * 0.85, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+        return;
+      }
+
+      const w = WEAPONS[ent.weaponId];
+
+      ctx.save();
+      ctx.translate(ent.x, ent.y);
+      ctx.rotate(ent.angle);
+
+      ctx.fillStyle = '#1b1f24';
+      const gunThick = ent.weaponId === 'nova' ? 7 : 5;
+      ctx.fillRect(8, -gunThick / 2, w.barrelLen - 6, gunThick);
+
+      ctx.fillStyle = ent.hitFlash > 0 ? '#ffffff' : bodyColor;
+      ctx.beginPath();
+      ctx.arc(0, 0, ent.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = trimColor;
+      ctx.stroke();
+
+      ctx.fillStyle = trimColor;
+      ctx.beginPath();
+      ctx.arc(3, 0, ent.r * 0.48, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.restore();
+
+      if (ent !== player) {
+        const bw = 34;
+        const bh = 4;
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
+        ctx.fillRect(ent.x - bw / 2, ent.y - ent.r - 12, bw, bh);
+        ctx.fillStyle = '#ff6b6b';
+        ctx.fillRect(ent.x - bw / 2, ent.y - ent.r - 12, bw * (ent.hp / ent.maxHp), bh);
+
+        ctx.fillStyle = '#adb5bd';
+        ctx.font = '10px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(`${label} [${w.name}]`, ent.x, ent.y - ent.r - 16);
+      }
+    }
+
+    function drawCrosshair() {
+      if (!player.alive || roundOver) return;
+      const w = WEAPONS[player.weaponId];
+      const spreadPx = 5 + (w.spread + player.recoil) * 85;
+      ctx.save();
+      ctx.translate(mouse.x, mouse.y);
+      ctx.strokeStyle = '#63e6be';
+      ctx.lineWidth = 1.6;
+
+      ctx.beginPath();
+      ctx.moveTo(-spreadPx - 6, 0);
+      ctx.lineTo(-spreadPx, 0);
+      ctx.moveTo(spreadPx, 0);
+      ctx.lineTo(spreadPx + 6, 0);
+      ctx.moveTo(0, -spreadPx - 6);
+      ctx.lineTo(0, -spreadPx);
+      ctx.moveTo(0, spreadPx);
+      ctx.lineTo(0, spreadPx + 6);
+      ctx.stroke();
+
+      ctx.fillStyle = '#63e6be';
+      ctx.beginPath();
+      ctx.arc(0, 0, 1.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    function drawRoundOverlay() {
+      if (!roundOver) return;
+      ctx.fillStyle = 'rgba(10, 13, 17, 0.68)';
+      ctx.fillRect(0, 0, MAP_W, MAP_H);
+
+      ctx.textAlign = 'center';
+      ctx.fillStyle = roundWinner === 'CT' ? '#5aa9ff' : '#ff7b54';
+      ctx.font = 'bold 38px system-ui, sans-serif';
+      ctx.fillText(roundWinner === 'CT' ? 'КОНТР-ТЕРРОРИСТЫ ПОБЕДИЛИ' : 'ТЕРРОРИСТЫ ПОБЕДИЛИ', MAP_W / 2, MAP_H / 2 - 14);
+
+      ctx.fillStyle = '#dee2e6';
+      ctx.font = '18px system-ui, sans-serif';
+      ctx.fillText('Нажмите R или Enter для следующего раунда', MAP_W / 2, MAP_H / 2 + 26);
+    }
+
+    function render() {
+      drawFloorGrid();
+
+      for (const c of casings) {
+        ctx.save();
+        ctx.translate(c.x, c.y);
+        ctx.rotate(c.angle);
+        ctx.fillStyle = '#f0c419';
+        ctx.fillRect(-3, -1.3, 6, 2.6);
+        ctx.restore();
+      }
+
+      for (const p of particles) {
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      for (const bot of bots) {
+        drawUnit(bot, '#c94a38', '#ff8787', `BOT-${bot.id + 1}`);
+      }
+      drawUnit(player, '#2b6cb0', '#63b3ed', 'YOU');
+
+      drawWalls();
+
+      for (const b of bullets) {
+        ctx.strokeStyle = b.color;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(b.x, b.y);
+        ctx.lineTo(b.x - b.vx * 0.022, b.y - b.vy * 0.022);
+        ctx.stroke();
+      }
+
+      drawCrosshair();
+      drawRoundOverlay();
+    }
+
+    let lastTime = performance.now();
+    function loop(now) {
+      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+
+      updatePlayer(dt);
+      updateBots(dt);
+      updateBullets(dt);
+      updateEffects(dt);
+      checkRoundState();
+      syncHud();
+      render();
+
+      requestAnimationFrame(loop);
+    }
+
+    window.addEventListener('keydown', (e) => {
+      keys[e.code] = true;
+      if (e.code === 'Digit1') switchWeapon('m4a1');
+      if (e.code === 'Digit2') switchWeapon('usp');
+      if (e.code === 'Digit3') switchWeapon('nova');
+      if (e.code === 'Digit4') switchWeapon('ak47');
+
+      if (e.code === 'KeyR') {
+        if (roundOver) {
+          startRound(roundWinner === 'CT' ? round + 1 : round);
+        } else {
+          startReload();
+        }
+      }
+      if (e.code === 'Enter' && roundOver) {
+        startRound(roundWinner === 'CT' ? round + 1 : round);
+      }
+    });
+
+    window.addEventListener('keyup', (e) => {
+      keys[e.code] = false;
+    });
+
+    canvas.addEventListener('mousemove', (e) => {
+      const rect = canvas.getBoundingClientRect();
+      mouse.x = ((e.clientX - rect.left) / rect.width) * MAP_W;
+      mouse.y = ((e.clientY - rect.top) / rect.height) * MAP_H;
+    });
+
+    canvas.addEventListener('mousedown', (e) => {
+      if (e.button === 0) {
+        mouse.down = true;
+        mouse.justPressed = true;
+      }
+    });
+
+    window.addEventListener('mouseup', (e) => {
+      if (e.button === 0) mouse.down = false;
+    });
+
+    canvas.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const idx = LOADOUT_ORDER.indexOf(player.weaponId);
+      const dir = e.deltaY > 0 ? 1 : -1;
+      const nextIdx = (idx + dir + LOADOUT_ORDER.length) % LOADOUT_ORDER.length;
+      switchWeapon(LOADOUT_ORDER[nextIdx]);
+    }, { passive: false });
+
+    startRound(1);
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
